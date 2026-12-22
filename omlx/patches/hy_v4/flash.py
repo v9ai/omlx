@@ -152,6 +152,7 @@ class CompressedIndexer(nn.Module):
         if cache is not None:
             _, pooled = cache.update_and_fetch(tokens[:, None], pooled[:, None])
             pooled = pooled[:, 0]
+        q = self.query_projection(qr).reshape(b, length, self.n_heads, self.head_dim)
         total = start + length
         if total <= self.topk:
             return None
@@ -161,7 +162,6 @@ class CompressedIndexer(nn.Module):
         groups = mx.take_along_axis(
             pooled, mx.minimum(ends, total - 1)[..., None], axis=1
         ).astype(mx.float32)
-        q = self.query_projection(qr).reshape(b, length, self.n_heads, self.head_dim)
         q = rotate(
             self.rope,
             q.swapaxes(1, 2),

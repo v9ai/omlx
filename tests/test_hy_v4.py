@@ -756,6 +756,45 @@ def test_streamed_calibration_matches_resident(tmp_path, monkeypatch, kind):
         )
 
 
+def test_flash_oqh_grams_cover_indexer_query_below_top_k(tmp_path, monkeypatch):
+    apply_patch()
+    cfg = _flash_config()
+    cfg["text_config"].update(
+        {"num_hidden_layers": 4, "layer_types": cfg["text_config"]["layer_types"][:4]}
+    )
+    source = tmp_path / "source"
+    _checkpoint(source, cfg, _model(cfg))
+    tokens = mx.array(np.stack([_ids(10 + i, n=12) for i in range(2)]).astype(np.int32))
+    assert tokens.shape[1] <= cfg["text_config"]["index_topk"]
+    monkeypatch.setattr(oq, "_load_calibration_data", lambda *a, **kw: tokens)
+    monkeypatch.setattr("mlx_lm.tokenizer_utils.load", lambda *a, **kw: object())
+    with_gram = set()
+
+    class Writer:
+        def process(self, collector, modules, stats):
+            for name in modules:
+                if collector.aliases.get(name, name) in collector.grams:
+                    with_gram.add(name)
+
+        def layer_done(self, layer_idx):
+            pass
+
+    oq._refine_oqe_resident(
+        str(source),
+        cfg,
+        Writer(),
+        {"skipped_layers": 0},
+        trust_remote_code=False,
+        progress=lambda *a: None,
+    )
+    indexer = "self_attn.compressed_indexer"
+    assert {name for name in with_gram if indexer in name} == {
+        f"language_model.model.layers.{i}.{indexer}.{projection}"
+        for i in (0, 1)
+        for projection in ("query_projection", "token_key_projection")
+    }
+
+
 @pytest.mark.parametrize("kind", ["hy4", "flash"])
 def test_streamed_sensitivity_matches_resident(tmp_path, monkeypatch, kind):
     apply_patch()
